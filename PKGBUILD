@@ -1,7 +1,7 @@
 pkgname=universalos-liquid-glass
-pkgver=1.0.0
+pkgver=2.0.3
 pkgrel=1
-pkgdesc="UniversalOS Liquid Glass QML module and shaders"
+pkgdesc="UniversalOS Liquid Glass QML module, optical shaders, themes and spring physics"
 arch=('x86_64' 'aarch64')
 license=('GPL-3.0-or-later')
 depends=('qt6-declarative' 'qt6-5compat')
