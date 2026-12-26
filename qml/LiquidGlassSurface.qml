@@ -155,6 +155,21 @@ Item {
     property real ior: 1.5
     property bool glassEnabled: true
 
+    // =========================================================================
+    // 5b. OPTIONAL HYPRLAND COMPOSITOR PLUGIN BRIDGE (opt-in; off by default)
+    // =========================================================================
+    property bool useCompositorPlugin: false
+    property string compositorId: ""
+    property string compositorLayer: "top"       // "top" | "bottom"
+    property string compositorMonitor: ""
+    property real compositorX: 0
+    property real compositorY: 0
+    readonly property bool compositorActive: root.useCompositorPlugin
+        && root.glassEnabled
+        && !root.hasBackdrop
+        && LiquidGlassCompositor.available
+        && root.compositorId.length > 0
+
     readonly property real _effRefract: (refraction >= 0 ? refraction : refract) * (invert ? -1.0 : 1.0)
     readonly property real _effDispersion: chroma >= 0 ? chroma : dispersion
     readonly property real _effFrostBlur: blur >= 0 ? blur : frostBlur
@@ -340,6 +355,7 @@ Item {
             root._animScaleY = stretchY / Math.sqrt(stretchX);
 
             if (root.hasBackdrop) root.updateBackRect();
+            if (root.compositorActive) root.syncCompositorSurface();
             if (!moving) running = false;
         }
     }
@@ -392,11 +408,104 @@ Item {
         _backY = pt.y;
     }
 
+    function syncCompositorSurface() {
+        if (!root.compositorId || root.compositorId.length === 0)
+            return;
+        if (!root.compositorActive || !root.visible || root.width <= 0.5 || root.height <= 0.5) {
+            LiquidGlassCompositor.removeSurface(root.compositorId);
+            return;
+        }
+        var hx = Math.max(root.width * 0.5, 1.0);
+        var hy = Math.max(root.height * 0.5, 1.0);
+        var maxR = Math.max(0, Math.min(hx, hy) - 0.5);
+        var u = root.unit;
+        var dropVec = root._animDropT > 0.001
+            ? Qt.vector4d(
+                (root._dropDirX * (root._dropExtent + 12.0) * root._animDropT) / u,
+                (root._dropDirY * (root._dropExtent + 12.0) * root._animDropT) / u,
+                (root._dropRadiusPx * Math.min(1.0, root._animDropT * 1.15)) / u,
+                (14.0 * Math.max(0.05, 1.0 - root._animDropT * 0.65)) / u
+              )
+            : root.extraDrop;
+        var glowVec = Qt.vector4d(root._pressLocalX, root._pressLocalY, root._animGlowR, root._animGlowAmt);
+        var params = {
+            refract: root._effRefract,
+            magnify: root.magnify,
+            dispersion: root._effDispersion,
+            bevel: root.bevel,
+            bendCurve: root.bendCurve,
+            edgeBand: root.edgeBand,
+            saturation: root.saturation,
+            blurCenter: root.blurCenter,
+            blurEdge: root.blurEdge,
+            blurShift: root.blurShift,
+            frost: root.frost,
+            frostBlur: root._effFrostBlur,
+            frostMix: root.frostMix,
+            frostEdge: root.frostEdge,
+            bezelDepth: root.bezelDepth,
+            bezelBend: root.bezelBend,
+            bezelZoom: root.bezelZoom,
+            bezelSplit: root.bezelSplit,
+            bezelShine: root.bezelShine,
+            rim: root._effRim * root._effStrength,
+            rimWidth: root.rimWidth,
+            fresnel: root.fresnel,
+            lightMix: root.lightMix,
+            lightAngle: root._animLightAngle,
+            caustic: root.caustic * root._effStrength,
+            inner: root.inner * root._effStrength,
+            topRefl: root.topRefl * root._effStrength,
+            topBase: root.topBase * root._effStrength,
+            shadow: root.shadow * root._effStrength,
+            shadowSoft: root.shadowSoft,
+            shadowOffset: root.shadowOffset,
+            borderWidth: root.borderWidth,
+            borderAlpha: root.borderAlpha,
+            outlineWidth: root.outlineWidth,
+            outlineAlpha: root.outlineAlpha
+        };
+        LiquidGlassCompositor.upsertSurface(
+            root.compositorId,
+            root.compositorMonitor,
+            root.compositorLayer,
+            root.compositorX,
+            root.compositorY,
+            root.width + root._animSwellW,
+            root.height + root._animSwellH,
+            Qt.vector4d(
+                Math.min(root.corners.x, maxR),
+                Math.min(root.corners.y, maxR),
+                Math.min(root.corners.z, maxR),
+                Math.min(root.corners.w, maxR)
+            ),
+            root.opacity,
+            u,
+            root.darkMode,
+            root.textured,
+            params,
+            dropVec,
+            glowVec,
+            root.tintColor,
+            root.surfaceColor
+        );
+    }
+
     onXChanged: updateBackRect()
     onYChanged: updateBackRect()
-    onWidthChanged: updateBackRect()
-    onHeightChanged: updateBackRect()
-    onVisibleChanged: if (visible) updateBackRect()
+    onWidthChanged: { updateBackRect(); syncCompositorSurface(); }
+    onHeightChanged: { updateBackRect(); syncCompositorSurface(); }
+    onVisibleChanged: { if (visible) updateBackRect(); syncCompositorSurface(); }
+    onOpacityChanged: syncCompositorSurface()
+    onCompositorActiveChanged: syncCompositorSurface()
+    onCompositorXChanged: syncCompositorSurface()
+    onCompositorYChanged: syncCompositorSurface()
+    onCompositorMonitorChanged: syncCompositorSurface()
+    onCompositorLayerChanged: syncCompositorSurface()
+    onDarkModeChanged: syncCompositorSurface()
+    onModeChanged: syncCompositorSurface()
+    onOpticsChanged: syncCompositorSurface()
+    onRadiusChanged: syncCompositorSurface()
     onBackdropSyncChanged: updateBackRect()
     onSourceOffsetXChanged: if (useExplicitOffset) updateBackRect()
     onSourceOffsetYChanged: if (useExplicitOffset) updateBackRect()
@@ -404,7 +513,12 @@ Item {
     onBackdropItemChanged: updateBackRect()
     onPadXChanged: updateBackRect()
     onPadTopChanged: updateBackRect()
-    Component.onCompleted: updateBackRect()
+    Component.onCompleted: { updateBackRect(); syncCompositorSurface(); }
+    Component.onDestruction: {
+        if (root.compositorId && root.compositorId.length > 0 && LiquidGlassCompositor.available) {
+            LiquidGlassCompositor.removeSurface(root.compositorId);
+        }
+    }
 
     Connections {
         target: root.backdropItem
@@ -484,7 +598,7 @@ Item {
         y: -root.padTop
         width: root.width + root.padX * 2
         height: root.height + root.padTop + root.padBottom
-        visible: root.glassEnabled && root.width > 0.5 && root.height > 0.5
+        visible: root.glassEnabled && !root.compositorActive && root.width > 0.5 && root.height > 0.5
         blending: true
         smooth: true
 
