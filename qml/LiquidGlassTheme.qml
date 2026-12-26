@@ -38,12 +38,12 @@ QtObject {
             outlineWidth: 0.7,
             prismColor: "#f2f2f5",
             prismStrength: 0.70,
-            glassAlpha: 0.30,
+            glassAlpha: 0.18,
             shadow: 0.10,
-            inner: 0.085,
-            topRefl: 0.18,
-            rim: 0.64,
-            caustic: 0.10
+            inner: 0.04,
+            topRefl: 0.14,
+            rim: 0.58,
+            caustic: 0.09
         },
         "editorial-dark": {
             name: "Editorial Dark",
@@ -65,12 +65,12 @@ QtObject {
             outlineWidth: 0.6,
             prismColor: "#f2f2f5",
             prismStrength: 0.75,
-            glassAlpha: 0.22,
+            glassAlpha: 0.16,
             shadow: 0.15,
-            inner: 0.12,
-            topRefl: 0.28,
-            rim: 0.72,
-            caustic: 0.11
+            inner: 0.055,
+            topRefl: 0.18,
+            rim: 0.64,
+            caustic: 0.10
         },
         "aurora": {
             name: "Aurora",

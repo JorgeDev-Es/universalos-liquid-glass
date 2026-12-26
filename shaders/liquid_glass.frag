@@ -200,22 +200,20 @@ void main() {
     edgeMask *= mix(smoothstep(0.0, dockFade, uHalf.x - local.x), 1.0, uFreeEdges.z);
     edgeMask *= mix(smoothstep(0.0, dockFade, uHalf.y - local.y), 1.0, uFreeEdges.w);
 
-    // Double drop shadow (gamma-corrected, smooth fade to effect canvas boundary)
+    // Clean, monotonic soft drop shadow (no detached U-shaped ridge, fits inside canvas padding)
     vec4 outsideCol = vec4(0.0);
     if (uShadowParams.x > 0.001) {
         float shadowSoft = max(uShadowParams.y, 1.0);
         float shadowOffset = uShadowParams.z;
-        float vFade = smoothstep(-0.15, 0.9, ny) * 0.90 + 0.10;
-        float outside = mix(smoothstep(-4.0, 14.0, dist), 1.0, uShadowParams.w);
-        float nearSh = 1.0 - smoothstep(-6.0, shadowSoft, shape(local - vec2(0.0, shadowOffset)));
-        float farSh = 1.0 - smoothstep(-10.0, shadowSoft * 1.5, shape(local - vec2(0.0, shadowOffset * 1.6)));
+        float nearSh = 1.0 - smoothstep(0.0, shadowSoft, max(shape(local - vec2(0.0, shadowOffset * 0.55)), 0.0));
+        float farSh  = 1.0 - smoothstep(0.0, shadowSoft * 1.45, max(shape(local - vec2(0.0, shadowOffset)), 0.0));
         vec2 uRoom = uBorderAndOut.zw;
         float border = min(
             min(px.x - uRoom.x, px.y - uRoom.y),
             min(uSize.x - px.x - uRoom.x, uSize.y - px.y - uRoom.y)
         );
-        float sh = clamp((nearSh + farSh) * uShadowParams.x * vFade * outside, 0.0, 0.85)
-                 * smoothstep(0.0, 14.0, border);
+        float sh = clamp((nearSh * 0.65 + farSh * 0.35) * uShadowParams.x, 0.0, 0.60)
+                 * smoothstep(0.0, 16.0, border);
         outsideCol = vec4(0.0, 0.0, 0.0, 1.0 - dim(1.0 - sh));
     }
 
@@ -405,64 +403,63 @@ void main() {
         float left = clamp(-dir.x, 0.0, 1.0);
         float down = clamp(dir.y, 0.0, 1.0);
 
-        // Luminous neutral base glass tint with curved 3D vertical studio dome
+        // Crystal-clear neutral base glass tint with subtle curved specular dome (no milky fill)
         vec3 baseTint = uTextured > 0.5
-            ? mix(uSurface.rgb, uColor.rgb, isDark ? 0.55 : 0.78)
+            ? mix(uSurface.rgb, uColor.rgb, isDark ? 0.65 : 0.85)
             : uColor.rgb;
-        float topDome = (1.0 - smoothstep(-0.25, 0.78, ny)) * (1.0 - nx * 0.10);
+        float topDome = (1.0 - smoothstep(-0.35, 0.55, ny)) * (1.0 - nx * 0.10);
         vec3 domeTint = isDark
-            ? mix(baseTint, vec3(1.0, 1.0, 1.0), topDome * uLight1.w * 0.42)
-            : mix(baseTint, vec3(1.0, 1.0, 1.0), topDome * 0.58);
+            ? mix(baseTint, vec3(1.0, 1.0, 1.0), topDome * uLight1.w * 0.45)
+            : mix(baseTint, vec3(1.0, 1.0, 1.0), topDome * 0.26);
         glass = domeTint;
 
-        // 3-band inner bevel ambient occlusion & physical curved-glass thickness
+        // Subtle inner bevel refraction shading (keeps glass center completely clear)
         float inner = uLight1.z * lit * edgeMask;
-        float innerBand = smoothstep(uBevel * -0.24, uBevel * -0.02, dist);
-        float deepBand = smoothstep(uBevel * -0.78, uBevel * -0.12, dist);
-        float hx = (dist + uBevel * 0.45) / max(uBevel * 0.26, 1e-3);
+        float innerBand = smoothstep(uBevel * -0.22, uBevel * -0.02, dist);
+        float deepBand = smoothstep(uBevel * -0.68, uBevel * -0.10, dist);
+        float hx = (dist + uBevel * 0.42) / max(uBevel * 0.24, 1e-3);
         float ring = exp(-hx * hx);
-        float innerShade = innerBand * (up * 0.95 + left * 0.58 + right * 0.28 + down * 0.18) * inner * 1.55
-                         + deepBand * left * inner * 0.95
-                         + ring * (right * 0.75 + up * 0.45 + left * 0.38 + down * 0.28) * inner * 1.15;
-        vec3 depthTint = isDark ? vec3(0.03, 0.03, 0.035) : vec3(0.66, 0.66, 0.69);
-        glass = mix(glass, depthTint, clamp(innerShade, 0.0, 0.46));
+        float innerShade = innerBand * (up * 0.85 + left * 0.55 + right * 0.25 + down * 0.15) * inner * 1.15
+                         + deepBand * left * inner * 0.65
+                         + ring * (right * 0.65 + up * 0.40 + left * 0.30 + down * 0.22) * inner * 0.80;
+        vec3 depthTint = isDark ? vec3(0.0, 0.0, 0.0) : vec3(0.82, 0.82, 0.84);
+        glass = mix(glass, depthTint, clamp(innerShade, 0.0, 0.28));
 
-        // Snell-curved optical bezel dispersion (neutral pearlescent sheen + crisp prism micro-glint)
-        float prismBand = pow(edge, max(uBendCurve * 0.80, 1.0)) * smoothstep(0.0, 2.2 * uCssPx, -dist);
+        // Snell-curved optical bezel sheen (only tight along the curved glass lip)
+        float prismBand = pow(edge, max(uBendCurve * 1.05, 1.2)) * smoothstep(0.0, 2.0 * uCssPx, -dist);
         float dispEnergy = (uDisp + uBezel.w * 0.85) * prismBand * edgeMask * uPrismColors.w;
-        vec3 warmPrism = isDark ? vec3(0.97, 0.95, 0.94) : vec3(0.96, 0.94, 0.93);
+        vec3 warmPrism = isDark ? vec3(0.98, 0.96, 0.95) : vec3(0.98, 0.96, 0.95);
         vec3 coolPrism = uPrismColors.rgb;
         float prismSplit = clamp(0.5 + 0.5 * (dir.x - dir.y), 0.0, 1.0);
         vec3 prismCol = mix(coolPrism, warmPrism, prismSplit);
-        float prismMask = dispEnergy * (0.42 + 0.58 * abs(dir.x + dir.y));
-        glass = mix(glass, prismCol, clamp(prismMask * (isDark ? 0.46 : 0.34), 0.0, 0.58));
+        float prismMask = dispEnergy * (0.40 + 0.60 * abs(dir.x + dir.y));
+        glass = mix(glass, prismCol, clamp(prismMask * (isDark ? 0.38 : 0.26), 0.0, 0.48));
 
         // 3D Fresnel + two-tier directional studio & cursor-aimed Liquid Glass rim
-        // Gives smooth curved glass edge depth WITHOUT a static opaque CSS border stroke.
-        float fresnel = pow(clamp(1.0 - normal.z, 0.0, 1.0), 4.0);
+        float fresnel = pow(clamp(1.0 - normal.z, 0.0, 1.0), 4.2);
         float rimW = max(uDevicePx * 1.15, 0.95 * uCssPx) * uLight2.y;
-        float rimLine = 1.0 - smoothstep(0.0, rimW * 1.45, abs(dist + rimW * 0.95));
-        float rimGlow = 1.0 - smoothstep(0.0, rimW * 4.2, -dist);
+        float rimLine = 1.0 - smoothstep(0.0, rimW * 1.35, abs(dist + rimW * 0.90));
+        float rimGlow = 1.0 - smoothstep(0.0, rimW * 3.8, -dist);
         float fall = exp(-(ly / max(uHalf.y * 0.85, 30.0)) * (ly / max(uHalf.y * 0.85, 30.0)));
-        float studio = max(up * up * 0.82 + left * left * 0.62 + right * right * fall * 0.54 + down * down * 0.24, 0.14);
+        float studio = max(up * up * 0.88 + left * left * 0.64 + right * right * fall * 0.56 + down * down * 0.26, 0.14);
         vec2 lightDir = uLightDirAndGlow.xy;
         float lightCos = dot(dir, lightDir);
         float facing = clamp(lightCos, 0.0, 1.0);
         float away = clamp(-lightCos, 0.0, 1.0);
-        float aimed = max(facing * facing * 0.92 + away * away * 0.40, 0.14);
+        float aimed = max(facing * facing * 0.94 + away * away * 0.42, 0.14);
         float lean = uLight2.w * 0.55;
         float rimDir = mix(studio, aimed, lean);
         float front = mix(max(up, right), facing, lean);
 
-        float fresnelWeight = isDark ? 1.0 : 0.62;
-        float rimTotal = (rimLine * rimDir * uLight1.x * 0.84
+        float fresnelWeight = isDark ? 1.0 : 0.72;
+        float rimTotal = (rimLine * rimDir * uLight1.x * 0.90
                         + rimGlow * rimDir * uLight1.x * 0.14
-                        + fresnel * (0.28 + 0.72 * front) * (uLight2.z * 3.6 + 0.05) * fresnelWeight * step(0.001, uLight1.x)) * lit * edgeMask;
+                        + fresnel * (0.28 + 0.72 * front) * (uLight2.z * 3.2 + 0.04) * fresnelWeight * step(0.001, uLight1.x)) * lit * edgeMask;
         glass += vec3(1.0) * rimTotal;
 
         // Warm internal caustic inside bottom curved edge
-        float causticAmt = smoothstep(0.68, 0.98, depth) * down * uLight1.y * lit * edgeMask;
-        glass += vec3(1.0, 0.95, 0.88) * causticAmt * 1.15;
+        float causticAmt = smoothstep(0.72, 0.98, depth) * down * uLight1.y * lit * edgeMask;
+        glass += vec3(1.0, 0.96, 0.90) * causticAmt * 1.15;
 
         // Interactive Press Glow & Pointer Light
         float extraLightAlpha = 0.0;
@@ -470,19 +467,21 @@ void main() {
             vec2 gd = (local - uGlow.xy) / max(uGlow.z, 1.0);
             float gAmt = clamp(uGlow.w * 0.22 * exp(-dot(gd, gd)), 0.0, 0.55);
             glass = mix(glass, vec3(1.0), gAmt);
-            extraLightAlpha += gAmt * 0.45;
+            extraLightAlpha += gAmt * 0.40;
         }
         if (uLight.w > 0.0) {
             float white = uLight.w * max(1.0 - length(local - uLight.xy) / max(uLight.z, 1e-3), 0.0);
             glass = mix(glass, vec3(1.0), clamp(white * 0.85, 0.0, 0.85));
-            extraLightAlpha += white * 0.35;
+            extraLightAlpha += white * 0.30;
         }
 
-        // Base translucent alpha + grazing-angle glass edge thickness (real lens silhouette)
-        float frostBoost = uFrost * 0.25 + clamp(uFrostBlur * 0.015, 0.0, 0.22);
+        // True crystal transparency: interior stays ultra-clear (>= minCompAlpha for Hyprland blur)
+        // Only the tight optical lip catches bright specular reflections.
+        float frostBoost = clamp(uFrostBlur * 0.012, 0.0, 0.18);
         float baseA = max(glassAlphaCfg + frostBoost, minCompAlpha);
-        float edgeThick = edge * edge * (isDark ? 0.10 : 0.09) * edgeMask;
-        outAlpha = clamp(baseA + edgeThick + rimTotal * 0.42 + prismMask * 0.22 + innerShade * 0.20 + extraLightAlpha, minCompAlpha, 1.0);
+        float edgeThick = edge * edge * edge * (isDark ? 0.05 : 0.04) * edgeMask;
+        float topSheen = topDome * (isDark ? 0.025 : 0.04) * edgeMask;
+        outAlpha = clamp(baseA + topSheen + edgeThick + rimTotal * 0.34 + prismMask * 0.12 + innerShade * 0.08 + extraLightAlpha, minCompAlpha, 1.0);
     }
 
     // Crisp anti-aliased Border, Outline & Bezel Shine (shared across both modes)

@@ -63,7 +63,7 @@ Item {
     // Outward canvas padding for drop shadow, hover wobble, and droplet budding
     property real padX: (dropletEnabled ? 54 : (shadowEnabled ? 28 : (hoverWobble ? 14 : 4)))
     property real padTop: (dropletEnabled ? 36 : (shadowEnabled ? 20 : (hoverWobble ? 12 : 4)))
-    property real padBottom: (dropletEnabled ? 54 : (shadowEnabled ? 40 : (hoverWobble ? 14 : 4)))
+    property real padBottom: (dropletEnabled ? 54 : (shadowEnabled ? 36 : (hoverWobble ? 14 : 4)))
 
     // Optional explicit design unit override (0 = auto-clamped from size)
     property real designUnit: 0
@@ -123,8 +123,8 @@ Item {
     // Shadow
     property bool shadowEnabled: true
     property real shadow: shadowEnabled ? (optics?.shadow ?? _palette.shadow) : 0.0
-    property real shadowSoft: optics?.shadowSoft ?? 34.0
-    property real shadowOffset: optics?.shadowOffset ?? 20.0
+    property real shadowSoft: optics?.shadowSoft ?? 18.0
+    property real shadowOffset: optics?.shadowOffset ?? 8.0
     property bool shadowFlush: false
     // Backward-compatible shadow props
     property real shadowBlur: 28
@@ -228,11 +228,13 @@ Item {
     property real _animGlowR: 80
     property real _animLightAmt: 0
     property real _animLightAngle: _normLightAngle
+    property real _targetLightAngle: _normLightAngle
     property real _animScaleX: 1.0
     property real _animScaleY: 1.0
 
     on_NormLightAngleChanged: {
-        if (!_hovered) _animLightAngle = _normLightAngle;
+        _targetLightAngle = _normLightAngle;
+        if (!_hovered) physicsAnim.running = true;
     }
 
     function triggerGlow(lx, ly) {
@@ -310,6 +312,18 @@ Item {
             // Pointer white light
             if (Physics.stepSpring(root._lightAmt, root._pressed ? 0.22 : 0.0, Physics.SPRINGS.press, dt)) moving = true;
 
+            // Smooth shortest-arc light angle interpolation (prevents abrupt rim flicker across child items)
+            var da = Math.atan2(
+                Math.sin(root._targetLightAngle - root._animLightAngle),
+                Math.cos(root._targetLightAngle - root._animLightAngle)
+            );
+            if (Math.abs(da) > 0.002) {
+                root._animLightAngle += da * Math.min(1.0, dt * 12.0);
+                moving = true;
+            } else {
+                root._animLightAngle = root._targetLightAngle;
+            }
+
             root._animSwellW = root._hx.x;
             root._animSwellH = root._hy.x;
             root._animDropT = Physics.clamp(root._drop.x, 0.0, 1.3);
@@ -382,12 +396,15 @@ Item {
     onYChanged: updateBackRect()
     onWidthChanged: updateBackRect()
     onHeightChanged: updateBackRect()
-    onVisibleChanged: if (visible) Qt.callLater(updateBackRect)
+    onVisibleChanged: if (visible) updateBackRect()
     onBackdropSyncChanged: updateBackRect()
     onSourceOffsetXChanged: if (useExplicitOffset) updateBackRect()
     onSourceOffsetYChanged: if (useExplicitOffset) updateBackRect()
-    onBackdropItemChanged: Qt.callLater(updateBackRect)
-    Component.onCompleted: Qt.callLater(updateBackRect)
+    onBackdropEffectChanged: updateBackRect()
+    onBackdropItemChanged: updateBackRect()
+    onPadXChanged: updateBackRect()
+    onPadTopChanged: updateBackRect()
+    Component.onCompleted: updateBackRect()
 
     Connections {
         target: root.backdropItem
@@ -639,7 +656,8 @@ Item {
         onHoveredChanged: {
             root._hovered = hovered;
             if (!hovered) {
-                root._animLightAngle = root._normLightAngle;
+                root._targetLightAngle = root._normLightAngle;
+                physicsAnim.running = true;
             }
         }
         onPointChanged: {
@@ -647,7 +665,8 @@ Item {
             var dx = point.position.x - root.width * 0.5;
             var dy = point.position.y - root.height * 0.5;
             if (dx * dx + dy * dy > 4) {
-                root._animLightAngle = Math.atan2(dy, dx);
+                root._targetLightAngle = Math.atan2(dy, dx);
+                physicsAnim.running = true;
             }
         }
     }
@@ -663,7 +682,8 @@ Item {
         onEntered: root._hovered = true
         onExited: {
             root._hovered = false;
-            root._animLightAngle = root._normLightAngle;
+            root._targetLightAngle = root._normLightAngle;
+            physicsAnim.running = true;
         }
         onPositionChanged: function(mouse) {
             var cx = width * 0.5;
@@ -671,7 +691,8 @@ Item {
             var dx = mouse.x - cx;
             var dy = mouse.y - cy;
             if (dx * dx + dy * dy > 4) {
-                root._animLightAngle = Math.atan2(dy, dx);
+                root._targetLightAngle = Math.atan2(dy, dx);
+                physicsAnim.running = true;
             }
             var lx = (mouse.x - cx) / root.unit;
             var ly = (mouse.y - cy) / root.unit;

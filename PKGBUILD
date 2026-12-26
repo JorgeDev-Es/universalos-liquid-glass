@@ -1,5 +1,5 @@
 pkgname=universalos-liquid-glass
-pkgver=2.0.3
+pkgver=2.0.5
 pkgrel=1
 pkgdesc="UniversalOS Liquid Glass QML module, optical shaders, themes and spring physics"
 arch=('x86_64' 'aarch64')
