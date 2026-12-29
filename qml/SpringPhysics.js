@@ -19,10 +19,10 @@ var GLOW = {
     stack: 3,
     reach: 1.65,
     spread: 3.0,
-    hold: 0.2,
+    hold: 0.06,
     riseSpeed: 60,
-    fadeSpeed: 5.5,
-    spreadSpeed: 5
+    fadeSpeed: 12.0,
+    spreadSpeed: 10
 };
 
 var PULL = {
