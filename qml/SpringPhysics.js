@@ -14,15 +14,16 @@ var SPRINGS = {
     drag:       { omega: 40,    zeta: 0.999 }
 };
 
+// Bounded tactile press glow (no harsh white flash on dark surfaces)
 var GLOW = {
-    amount: 3.55,
-    stack: 3,
-    reach: 1.65,
-    spread: 3.0,
-    hold: 0.06,
+    amount: 1.15,
+    stack: 2,
+    reach: 0.48,
+    spread: 0.90,
+    hold: 0.08,
     riseSpeed: 60,
-    fadeSpeed: 12.0,
-    spreadSpeed: 10
+    fadeSpeed: 8.0,
+    spreadSpeed: 6.5
 };
 
 var PULL = {
@@ -38,14 +39,24 @@ var PULL = {
     stretchMax: 0.12
 };
 
-// Analytical damped harmonic oscillator step
+// Analytical damped harmonic oscillator step (underdamped, critically damped, overdamped)
 function stepSpring(s, target, spring, dt) {
     if (dt <= 0) return false;
     if (dt > 0.05) dt = 0.05;
-    var omega = spring.omega;
-    var zeta = spring.zeta;
+    var omega = Math.max(spring.omega, 1e-4);
+    var zeta = Math.max(spring.zeta, 0.0);
     var d = s.x - target;
-    if (zeta > 0.9995) {
+    if (zeta > 1.0005) {
+        var sq = Math.sqrt(zeta * zeta - 1.0);
+        var r1 = -omega * (zeta - sq);
+        var r2 = -omega * (zeta + sq);
+        var c2 = (s.v - r1 * d) / (r2 - r1);
+        var c1 = d - c2;
+        var er1 = Math.exp(r1 * dt);
+        var er2 = Math.exp(r2 * dt);
+        s.x = target + c1 * er1 + c2 * er2;
+        s.v = c1 * r1 * er1 + c2 * r2 * er2;
+    } else if (zeta > 0.9995) {
         var b = s.v + omega * d;
         var e = Math.exp(-omega * dt);
         s.x = target + (d + b * dt) * e;

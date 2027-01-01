@@ -55,15 +55,21 @@ Item {
     // Backward-compatible alias (x: TR, y: BR, z: TL, w: BL -> mapped to TL, TR, BR, BL if customized)
     property vector4d cornerRadii: Qt.vector4d(radius, radius, radius, radius)
     property bool _useLegacyCornerRadii: false
-    onCornerRadiiChanged: _useLegacyCornerRadii = true
+    onCornerRadiiChanged: {
+        _useLegacyCornerRadii = true;
+        scheduleCompositorSync();
+    }
 
     // Free edges: x: left, y: top, z: right, w: bottom (1 = free rim, 0 = docked flush)
     property vector4d freeEdges: Qt.vector4d(1, 1, 1, 1)
 
-    // Outward canvas padding for drop shadow, hover wobble, and droplet budding
-    property real padX: (dropletEnabled ? 54 : (shadowEnabled ? 28 : (hoverWobble ? 14 : 4)))
-    property real padTop: (dropletEnabled ? 36 : (shadowEnabled ? 20 : (hoverWobble ? 12 : 4)))
-    property real padBottom: (dropletEnabled ? 54 : (shadowEnabled ? 36 : (hoverWobble ? 14 : 4)))
+    // Outward canvas padding for drop shadow, hover wobble, and droplet budding (logical px)
+    readonly property real _shadowReachX: shadowEnabled ? Math.min(64, Math.ceil(shadowSoft * 1.5 + 4)) : 4
+    readonly property real _shadowReachTop: shadowEnabled ? Math.min(64, Math.ceil(shadowSoft * 1.4 + Math.max(0, -shadowOffset) + 4)) : 4
+    readonly property real _shadowReachBottom: shadowEnabled ? Math.min(72, Math.ceil(shadowSoft * 1.5 + Math.max(0, shadowOffset) + 4)) : 4
+    property real padX: dropletEnabled ? Math.max(54, _shadowReachX) : (shadowEnabled ? _shadowReachX : (hoverWobble ? 14 : 4))
+    property real padTop: dropletEnabled ? Math.max(36, _shadowReachTop) : (shadowEnabled ? _shadowReachTop : (hoverWobble ? 12 : 4))
+    property real padBottom: dropletEnabled ? Math.max(54, _shadowReachBottom) : (shadowEnabled ? _shadowReachBottom : (hoverWobble ? 14 : 4))
 
     // Optional explicit design unit override (0 = auto-clamped from size)
     property real designUnit: 0
@@ -143,7 +149,7 @@ Item {
     property real edgeClear: 0.22
     property color prismColor: _palette.prismColor
     property real prismStrength: _palette.prismStrength
-    property real glassAlpha: color.a > 0.001 && color.a < 0.999 ? color.a : _palette.glassAlpha
+    property real glassAlpha: color.a < 0.999 ? color.a : _palette.glassAlpha
     property real minCompositorAlpha: 0.16
 
     // Backward-compatible visual aliases
@@ -164,6 +170,9 @@ Item {
     property string compositorMonitor: ""
     property real compositorX: 0
     property real compositorY: 0
+    property real compositorScale: 1.0
+    property string _lastCompositorId: ""
+    property bool _compositorSyncQueued: false
     readonly property bool compositorActive: root.useCompositorPlugin
         && root.glassEnabled
         && !root.hasBackdrop
@@ -249,7 +258,8 @@ Item {
 
     on_NormLightAngleChanged: {
         _targetLightAngle = _normLightAngle;
-        if (!_hovered) physicsAnim.running = true;
+        if (!_hovered && Math.abs(_targetLightAngle - _animLightAngle) > 0.002)
+            physicsAnim.running = true;
     }
 
     function triggerGlow(lx, ly) {
@@ -345,7 +355,7 @@ Item {
             root._animPullX = root._pullX.x;
             root._animPullY = root._pullY.x;
             root._animGlowAmt = root._glowAmt.x;
-            root._animGlowR = (Physics.GLOW.reach + root._glowSpread.x * Physics.GLOW.spread) * (root.height / root.unit);
+            root._animGlowR = (Physics.GLOW.reach + root._glowSpread.x * Physics.GLOW.spread) * (root._minDim / root.unit);
             root._animLightAmt = root._lightAmt.x;
 
             // Gel stretch from pull
@@ -408,6 +418,45 @@ Item {
         _backY = pt.y;
     }
 
+    function scheduleCompositorSync() {
+        if (root._compositorSyncQueued || !root.compositorId || root.compositorId.length === 0)
+            return;
+        root._compositorSyncQueued = true;
+        Qt.callLater(function() {
+            root._compositorSyncQueued = false;
+            root.syncCompositorSurface();
+        });
+    }
+
+    function _resolvedCornersPx() {
+        var hx = Math.max(root.width * 0.5, 1.0);
+        var hy = Math.max(root.height * 0.5, 1.0);
+        var maxR = Math.max(0, Math.min(hx, hy) - 0.5);
+        if (root._useLegacyCornerRadii) {
+            // Legacy order: x=TR, y=BR, z=TL, w=BL -> convert to TL, TR, BR, BL
+            return Qt.vector4d(
+                Math.min(root.cornerRadii.z, maxR),
+                Math.min(root.cornerRadii.x, maxR),
+                Math.min(root.cornerRadii.y, maxR),
+                Math.min(root.cornerRadii.w, maxR)
+            );
+        }
+        return Qt.vector4d(
+            Math.min(root.corners.x, maxR),
+            Math.min(root.corners.y, maxR),
+            Math.min(root.corners.z, maxR),
+            Math.min(root.corners.w, maxR)
+        );
+    }
+
+    onCompositorIdChanged: {
+        if (root._lastCompositorId.length > 0 && root._lastCompositorId !== root.compositorId && LiquidGlassCompositor.available) {
+            LiquidGlassCompositor.removeSurface(root._lastCompositorId);
+        }
+        root._lastCompositorId = root.compositorId;
+        syncCompositorSurface();
+    }
+
     function syncCompositorSurface() {
         if (!root.compositorId || root.compositorId.length === 0)
             return;
@@ -415,10 +464,10 @@ Item {
             LiquidGlassCompositor.removeSurface(root.compositorId);
             return;
         }
-        var hx = Math.max(root.width * 0.5, 1.0);
-        var hy = Math.max(root.height * 0.5, 1.0);
-        var maxR = Math.max(0, Math.min(hx, hy) - 0.5);
+        root._lastCompositorId = root.compositorId;
+        var sc = Math.max(root.compositorScale, 0.01);
         var u = root.unit;
+        var cPx = root._resolvedCornersPx();
         var dropVec = root._animDropT > 0.001
             ? Qt.vector4d(
                 (root._dropDirX * (root._dropExtent + 12.0) * root._animDropT) / u,
@@ -471,16 +520,11 @@ Item {
             root.compositorLayer,
             root.compositorX,
             root.compositorY,
-            root.width + root._animSwellW,
-            root.height + root._animSwellH,
-            Qt.vector4d(
-                Math.min(root.corners.x, maxR),
-                Math.min(root.corners.y, maxR),
-                Math.min(root.corners.z, maxR),
-                Math.min(root.corners.w, maxR)
-            ),
+            (root.width + root._animSwellW) * sc,
+            (root.height + root._animSwellH) * sc,
+            Qt.vector4d(cPx.x * sc, cPx.y * sc, cPx.z * sc, cPx.w * sc),
             root.opacity,
-            u,
+            u * sc,
             root.darkMode,
             root.textured,
             params,
@@ -493,6 +537,7 @@ Item {
 
     onXChanged: updateBackRect()
     onYChanged: updateBackRect()
+    onScaleChanged: updateBackRect()
     onWidthChanged: { updateBackRect(); syncCompositorSurface(); }
     onHeightChanged: { updateBackRect(); syncCompositorSurface(); }
     onVisibleChanged: { if (visible) updateBackRect(); syncCompositorSurface(); }
@@ -500,12 +545,63 @@ Item {
     onCompositorActiveChanged: syncCompositorSurface()
     onCompositorXChanged: syncCompositorSurface()
     onCompositorYChanged: syncCompositorSurface()
+    onCompositorScaleChanged: syncCompositorSurface()
     onCompositorMonitorChanged: syncCompositorSurface()
     onCompositorLayerChanged: syncCompositorSurface()
-    onDarkModeChanged: syncCompositorSurface()
-    onModeChanged: syncCompositorSurface()
-    onOpticsChanged: syncCompositorSurface()
-    onRadiusChanged: syncCompositorSurface()
+    onGlassEnabledChanged: scheduleCompositorSync()
+    onDarkModeChanged: scheduleCompositorSync()
+    onModeChanged: scheduleCompositorSync()
+    onOpticsChanged: scheduleCompositorSync()
+    onRadiusChanged: scheduleCompositorSync()
+    onCornersChanged: scheduleCompositorSync()
+    onDesignUnitChanged: scheduleCompositorSync()
+    onTexturedChanged: scheduleCompositorSync()
+    onRefractChanged: scheduleCompositorSync()
+    onRefractionChanged: scheduleCompositorSync()
+    onInvertChanged: scheduleCompositorSync()
+    onMagnifyChanged: scheduleCompositorSync()
+    onDispersionChanged: scheduleCompositorSync()
+    onChromaChanged: scheduleCompositorSync()
+    onBlurCenterChanged: scheduleCompositorSync()
+    onBlurEdgeChanged: scheduleCompositorSync()
+    onBlurShiftChanged: scheduleCompositorSync()
+    onSaturationChanged: scheduleCompositorSync()
+    onBendCurveChanged: scheduleCompositorSync()
+    onEdgeBandChanged: scheduleCompositorSync()
+    onBevelChanged: scheduleCompositorSync()
+    onFrostChanged: scheduleCompositorSync()
+    onFrostBlurChanged: scheduleCompositorSync()
+    onBlurChanged: scheduleCompositorSync()
+    onFrostMixChanged: scheduleCompositorSync()
+    onFrostEdgeChanged: scheduleCompositorSync()
+    onBezelDepthChanged: scheduleCompositorSync()
+    onBezelBendChanged: scheduleCompositorSync()
+    onBezelZoomChanged: scheduleCompositorSync()
+    onBezelSplitChanged: scheduleCompositorSync()
+    onBezelShineChanged: scheduleCompositorSync()
+    onStrengthChanged: scheduleCompositorSync()
+    onLensStrengthChanged: scheduleCompositorSync()
+    onRimChanged: scheduleCompositorSync()
+    onSpecularChanged: scheduleCompositorSync()
+    onRimWidthChanged: scheduleCompositorSync()
+    onFresnelChanged: scheduleCompositorSync()
+    onLightMixChanged: scheduleCompositorSync()
+    onLightAngleChanged: scheduleCompositorSync()
+    onCausticChanged: scheduleCompositorSync()
+    onInnerChanged: scheduleCompositorSync()
+    onTopReflChanged: scheduleCompositorSync()
+    onTopBaseChanged: scheduleCompositorSync()
+    onShadowEnabledChanged: scheduleCompositorSync()
+    onShadowChanged: scheduleCompositorSync()
+    onShadowSoftChanged: scheduleCompositorSync()
+    onShadowOffsetChanged: scheduleCompositorSync()
+    onTintColorChanged: scheduleCompositorSync()
+    onSurfaceColorChanged: scheduleCompositorSync()
+    onBorderWidthChanged: scheduleCompositorSync()
+    onBorderAlphaChanged: scheduleCompositorSync()
+    onOutlineWidthChanged: scheduleCompositorSync()
+    onOutlineAlphaChanged: scheduleCompositorSync()
+    onExtraDropChanged: scheduleCompositorSync()
     onBackdropSyncChanged: updateBackRect()
     onSourceOffsetXChanged: if (useExplicitOffset) updateBackRect()
     onSourceOffsetYChanged: if (useExplicitOffset) updateBackRect()
@@ -548,25 +644,9 @@ Item {
 
     // Resolved clamped corners in design units (tl, tr, br, bl)
     readonly property vector4d _resolvedCorners: {
-        const hx = Math.max(root.width * 0.5, 1.0);
-        const hy = Math.max(root.height * 0.5, 1.0);
-        const maxR = Math.max(0, Math.min(hx, hy) - 0.5);
+        const c = root._resolvedCornersPx();
         const u = root.unit;
-        if (root._useLegacyCornerRadii) {
-            // Legacy order: x=TR, y=BR, z=TL, w=BL -> convert to TL, TR, BR, BL
-            return Qt.vector4d(
-                Math.min(root.cornerRadii.z, maxR) / u,
-                Math.min(root.cornerRadii.x, maxR) / u,
-                Math.min(root.cornerRadii.y, maxR) / u,
-                Math.min(root.cornerRadii.w, maxR) / u
-            );
-        }
-        return Qt.vector4d(
-            Math.min(root.corners.x, maxR) / u,
-            Math.min(root.corners.y, maxR) / u,
-            Math.min(root.corners.z, maxR) / u,
-            Math.min(root.corners.w, maxR) / u
-        );
+        return Qt.vector4d(c.x / u, c.y / u, c.z / u, c.w / u);
     }
 
     readonly property real _effectiveBand: root.textured
@@ -660,7 +740,7 @@ Item {
         property vector4d uOptics2: Qt.vector4d(
             root.blurCenter,
             root.blurEdge,
-            root.blurShift + Math.log2(Math.max((root.unit * root.dpr) / 2.27, 1e-3)),
+            root.blurShift + Math.max(-0.75, Math.min(1.0, Math.log2(Math.max((root.unit * root.dpr) / 2.27, 1e-3)))),
             root.saturation
         )
         property vector4d uFrostParams: Qt.vector4d(
@@ -703,8 +783,8 @@ Item {
         )
         property vector4d uShadowParams: Qt.vector4d(
             root.shadow * root._effStrength,
-            root.shadowSoft,
-            root.shadowOffset,
+            root.shadowSoft / root.unit,
+            root.shadowOffset / root.unit,
             root.shadowFlush ? 1.0 : 0.0
         )
         property vector4d uSurface: Qt.vector4d(root.surfaceColor.r, root.surfaceColor.g, root.surfaceColor.b, 1.0)
