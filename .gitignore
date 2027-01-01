@@ -1,4 +1,4 @@
 *.tar.zst
 build/
 pkg/
-src/build/
+src/
